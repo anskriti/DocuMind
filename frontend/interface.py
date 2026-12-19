@@ -1,5 +1,6 @@
 
 import uuid
+import os
 import requests
 import streamlit as st
 import pandas as pd
@@ -9,7 +10,31 @@ import pandas as pd
 # BACKEND CONFIGURATION
 # --------------------------------------------------
 
-BACKEND_URL = "http://127.0.0.1:8000"
+def get_backend_url():
+
+    # First, check environment variables.
+    backend_url = os.getenv("BACKEND_URL", "").strip()
+
+    # If not found, check Streamlit Cloud secrets.
+    if not backend_url:
+
+        try:
+            backend_url = st.secrets.get(
+                "BACKEND_URL",
+                ""
+            ).strip()
+
+        except Exception:
+            backend_url = ""
+
+    # Local development fallback.
+    if not backend_url:
+        backend_url = "http://127.0.0.1:8000"
+
+    return backend_url.rstrip("/")
+
+
+BACKEND_URL = get_backend_url()
 
 
 # --------------------------------------------------
@@ -39,7 +64,6 @@ def initialize_session():
     if "analytics_results" not in st.session_state:
         st.session_state.analytics_results = {}
 
-    # Separate question history for each spreadsheet
     if "spreadsheet_chat_history" not in st.session_state:
         st.session_state.spreadsheet_chat_history = {}
 
@@ -125,9 +149,7 @@ def ask_spreadsheet_question(document_id, question):
         f"{BACKEND_URL}/sessions/"
         f"{st.session_state.session_id}/documents/"
         f"{document_id}/questions",
-        json={
-            "question": question
-        },
+        json={"question": question},
         timeout=120
     )
 
@@ -184,9 +206,7 @@ def compare_documents(document_ids):
     response = requests.post(
         f"{BACKEND_URL}/sessions/"
         f"{st.session_state.session_id}/compare",
-        json={
-            "document_ids": document_ids
-        },
+        json={"document_ids": document_ids},
         timeout=300
     )
 
@@ -230,7 +250,6 @@ def display_spreadsheet_answer(result):
     if calculation:
 
         with st.expander("🧮 View Calculation Details"):
-
             st.json(calculation)
 
     sources = result.get("sources", [])
@@ -253,21 +272,13 @@ def display_spreadsheet_answer(result):
                 if column in source_dataframe.columns
             ]
 
-            if available_columns:
-
-                st.dataframe(
-                    source_dataframe[available_columns],
-                    use_container_width=True,
-                    hide_index=True
-                )
-
-            else:
-
-                st.dataframe(
-                    source_dataframe,
-                    use_container_width=True,
-                    hide_index=True
-                )
+            st.dataframe(
+                source_dataframe[available_columns]
+                if available_columns
+                else source_dataframe,
+                use_container_width=True,
+                hide_index=True
+            )
 
     st.caption(
         f"Calculation method: "
@@ -293,10 +304,7 @@ def display_spreadsheet_chat(document_id):
             st.markdown(message["content"])
 
             if message.get("result"):
-
-                display_spreadsheet_answer(
-                    message["result"]
-                )
+                display_spreadsheet_answer(message["result"])
 
 
 # --------------------------------------------------
@@ -332,7 +340,8 @@ def display_numerical_statistics(column_name, statistics):
 
             metric_columns[index].metric(
                 label,
-                f"{value:,.2f}" if isinstance(value, (int, float))
+                f"{value:,.2f}"
+                if isinstance(value, (int, float))
                 else str(value)
             )
 
@@ -411,12 +420,7 @@ def display_spreadsheet_analytics(result):
         sheet_name = sheet.get("sheet_name", "Unnamed Sheet")
         profile = sheet.get("profile", {})
 
-        with st.expander(
-            f"📄 {sheet_name}",
-            expanded=True
-        ):
-
-            # SHEET OVERVIEW
+        with st.expander(f"📄 {sheet_name}", expanded=True):
 
             st.markdown("#### Sheet Overview")
 
@@ -449,17 +453,10 @@ def display_spreadsheet_analytics(result):
 
             st.divider()
 
-            # NUMERICAL COLUMNS
-
             st.markdown("#### 🔢 Numerical Column Analysis")
 
-            numerical_columns = profile.get(
-                "numerical_columns", []
-            )
-
-            column_profiles = profile.get(
-                "column_profiles", {}
-            )
+            numerical_columns = profile.get("numerical_columns", [])
+            column_profiles = profile.get("column_profiles", {})
 
             if numerical_columns:
 
@@ -486,10 +483,7 @@ def display_spreadsheet_analytics(result):
                     st.divider()
 
             else:
-
                 st.info("No numerical columns found.")
-
-            # CATEGORICAL COLUMNS
 
             st.markdown("#### 🏷️ Categorical Column Analysis")
 
@@ -511,10 +505,7 @@ def display_spreadsheet_analytics(result):
                     )
 
             else:
-
                 st.info("No categorical columns found.")
-
-            # DATA QUALITY
 
             st.divider()
 
@@ -567,10 +558,6 @@ def render_app():
     )
 
     initialize_session()
-
-    # --------------------------------------------------
-    # APPLICATION HEADER
-    # --------------------------------------------------
 
     st.title("📚 DocuMind")
 
@@ -640,12 +627,9 @@ def render_app():
         try:
 
             with st.spinner("Processing documents..."):
-
                 result = upload_documents(uploaded_files)
 
-            new_documents = result.get(
-                "processed_documents", []
-            )
+            new_documents = result.get("processed_documents", [])
 
             existing_ids = {
                 document["document_id"]
@@ -656,10 +640,7 @@ def render_app():
 
                 if document["document_id"] not in existing_ids:
 
-                    st.session_state.uploaded_documents.append(
-                        document
-                    )
-
+                    st.session_state.uploaded_documents.append(document)
                     existing_ids.add(document["document_id"])
 
             st.success(
@@ -667,14 +648,11 @@ def render_app():
                 f"{result['total_files']} document(s)!"
             )
 
-            st.write(
-                f"Total chunks: {result['total_chunks']}"
-            )
+            st.write(f"Total chunks: {result['total_chunks']}")
 
             st.rerun()
 
         except Exception as error:
-
             st.error(f"Upload failed: {error}")
 
     # --------------------------------------------------
@@ -691,33 +669,23 @@ def render_app():
 
     else:
 
-        for index, document in enumerate(
-            st.session_state.uploaded_documents
-        ):
+        for document in st.session_state.uploaded_documents:
 
             document_id = document["document_id"]
             filename = document.get("filename", "Unknown Document")
 
             file_extension = filename.lower().rsplit(".", 1)[-1]
-
             is_spreadsheet = file_extension in ["xlsx", "csv"]
 
             with st.container(border=True):
 
-                st.markdown(
-                    f"**📄 {filename}**"
-                )
+                st.markdown(f"**📄 {filename}**")
 
-                st.caption(
-                    f"Document ID: {document_id}"
-                )
+                st.caption(f"Document ID: {document_id}")
 
                 if is_spreadsheet:
-
                     col1, col2, col3 = st.columns(3)
-
                 else:
-
                     col1, col2 = st.columns(2)
                     col3 = None
 
@@ -733,27 +701,15 @@ def render_app():
 
                         try:
 
-                            with st.spinner(
-                                "Generating document summary..."
-                            ):
+                            with st.spinner("Generating document summary..."):
+                                result = summarize_document(document_id)
 
-                                result = summarize_document(
-                                    document_id
-                                )
+                            st.session_state.summaries[document_id] = result["summary"]
 
-                            st.session_state.summaries[
-                                document_id
-                            ] = result["summary"]
-
-                            st.success(
-                                "Document summary generated!"
-                            )
+                            st.success("Document summary generated!")
 
                         except Exception as error:
-
-                            st.error(
-                                f"Summarization failed: {error}"
-                            )
+                            st.error(f"Summarization failed: {error}")
 
                 # UNDERSTANDING BUTTON
 
@@ -767,24 +723,16 @@ def render_app():
 
                         try:
 
-                            with st.spinner(
-                                "Analyzing document..."
-                            ):
+                            with st.spinner("Analyzing document..."):
+                                result = understand_document(document_id)
 
-                                result = understand_document(
-                                    document_id
-                                )
-
-                            st.session_state.understandings[
-                                document_id
-                            ] = result["understanding"]
-
-                            st.success(
-                                "Document understanding generated!"
+                            st.session_state.understandings[document_id] = (
+                                result["understanding"]
                             )
 
-                        except Exception as error:
+                            st.success("Document understanding generated!")
 
+                        except Exception as error:
                             st.error(
                                 f"Document understanding failed: {error}"
                             )
@@ -803,24 +751,14 @@ def render_app():
 
                             try:
 
-                                with st.spinner(
-                                    "Analyzing spreadsheet data..."
-                                ):
+                                with st.spinner("Analyzing spreadsheet data..."):
+                                    result = analyze_spreadsheet(document_id)
 
-                                    result = analyze_spreadsheet(
-                                        document_id
-                                    )
+                                st.session_state.analytics_results[document_id] = result
 
-                                st.session_state.analytics_results[
-                                    document_id
-                                ] = result
-
-                                st.success(
-                                    "Spreadsheet analysis completed!"
-                                )
+                                st.success("Spreadsheet analysis completed!")
 
                             except Exception as error:
-
                                 st.error(
                                     f"Spreadsheet analysis failed: {error}"
                                 )
@@ -829,28 +767,18 @@ def render_app():
 
                 if document_id in st.session_state.summaries:
 
-                    with st.expander(
-                        "📋 View Document Summary"
-                    ):
-
+                    with st.expander("📋 View Document Summary"):
                         st.markdown(
-                            st.session_state.summaries[
-                                document_id
-                            ]
+                            st.session_state.summaries[document_id]
                         )
 
                 # DISPLAY UNDERSTANDING
 
                 if document_id in st.session_state.understandings:
 
-                    with st.expander(
-                        "🧠 View Document Understanding Report"
-                    ):
-
+                    with st.expander("🧠 View Document Understanding Report"):
                         st.markdown(
-                            st.session_state.understandings[
-                                document_id
-                            ]
+                            st.session_state.understandings[document_id]
                         )
 
                 # DISPLAY SPREADSHEET ANALYTICS
@@ -863,14 +791,10 @@ def render_app():
                     ):
 
                         display_spreadsheet_analytics(
-                            st.session_state.analytics_results[
-                                document_id
-                            ]
+                            st.session_state.analytics_results[document_id]
                         )
 
-                # --------------------------------------------------
                 # SPREADSHEET QUESTION ANSWERING
-                # --------------------------------------------------
 
                 if is_spreadsheet:
 
@@ -905,9 +829,7 @@ def render_app():
 
                         if not spreadsheet_question.strip():
 
-                            st.warning(
-                                "Please enter a question first."
-                            )
+                            st.warning("Please enter a question first.")
 
                         else:
 
@@ -949,8 +871,6 @@ def render_app():
                                     "content": f"Question failed: {error}"
                                 })
 
-                    # DISPLAY SPREADSHEET CHAT HISTORY
-
                     display_spreadsheet_chat(document_id)
 
     # --------------------------------------------------
@@ -968,17 +888,13 @@ def render_app():
 
     if len(st.session_state.uploaded_documents) < 2:
 
-        st.info(
-            "Upload at least two documents to use comparison."
-        )
+        st.info("Upload at least two documents to use comparison.")
 
     else:
 
         document_options = {}
 
-        for index, document in enumerate(
-            st.session_state.uploaded_documents
-        ):
+        for document in st.session_state.uploaded_documents:
 
             label = (
                 f"{document['filename']} "
@@ -1007,10 +923,7 @@ def render_app():
 
             try:
 
-                with st.spinner(
-                    "Comparing documents using Gemini AI..."
-                ):
-
+                with st.spinner("Comparing documents using Gemini AI..."):
                     result = compare_documents(selected_ids)
 
                 st.session_state.comparison_result = result
@@ -1020,12 +933,7 @@ def render_app():
                 )
 
             except Exception as error:
-
-                st.error(
-                    f"Comparison failed: {error}"
-                )
-
-        # DISPLAY COMPARISON REPORT
+                st.error(f"Comparison failed: {error}")
 
         comparison_result = st.session_state.comparison_result
 
@@ -1047,9 +955,7 @@ def render_app():
 
             st.divider()
 
-            st.markdown(
-                comparison_result["comparison"]
-            )
+            st.markdown(comparison_result["comparison"])
 
     # --------------------------------------------------
     # GENERAL DOCUMENT QUESTION ANSWERING
@@ -1086,9 +992,7 @@ def render_app():
 
                         for source in message["sources"]:
 
-                            st.write(
-                                f"📄 {source['citation']}"
-                            )
+                            st.write(f"📄 {source['citation']}")
 
                             if source.get("relevance_score") is not None:
 
@@ -1111,7 +1015,6 @@ def render_app():
             })
 
             with st.chat_message("user"):
-
                 st.markdown(question)
 
             with st.chat_message("assistant"):
@@ -1119,16 +1022,13 @@ def render_app():
                 try:
 
                     with st.spinner("Thinking..."):
-
                         result = ask_question(question)
 
                     answer = result["answer"]
 
                     st.markdown(answer)
 
-                    sources = result.get(
-                        "formatted_sources", []
-                    )
+                    sources = result.get("formatted_sources", [])
 
                     if sources:
 
@@ -1136,9 +1036,7 @@ def render_app():
 
                             for source in sources:
 
-                                st.write(
-                                    f"📄 {source['citation']}"
-                                )
+                                st.write(f"📄 {source['citation']}")
 
                                 if source.get("relevance_score") is not None:
 
@@ -1155,9 +1053,7 @@ def render_app():
 
                 except Exception as error:
 
-                    st.error(
-                        f"Question failed: {error}"
-                    )
+                    st.error(f"Question failed: {error}")
 
 
 if __name__ == "__main__":
