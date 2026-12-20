@@ -13,7 +13,7 @@ BLOB_ACCESS = "private"
 
 def blob_storage_enabled():
     """
-    Use Vercel Blob when its credentials are available.
+    Use Vercel Blob when credentials are available.
     Otherwise, use local storage for development.
     """
 
@@ -28,13 +28,21 @@ def get_blob_path(session_id, filename):
     return f"sessions/{session_id}/{filename}"
 
 
+def is_blob_not_found_error(error):
+    """
+    Identify a missing Blob without hiding other SDK errors.
+    """
+
+    return error.__class__.__name__ == "BlobNotFoundError"
+
+
 def restore_session_files(session_id, destination_directory):
     """
     Restore a session's FAISS index and metadata
-    from Blob or local persistent storage.
+    from private Blob or local storage.
 
-    Returns True if an existing session was restored.
-    Returns False if no session exists yet.
+    Returns True if restored.
+    Returns False if the session does not exist.
     """
 
     destination = Path(destination_directory)
@@ -59,13 +67,18 @@ def restore_session_files(session_id, destination_directory):
                     access=BLOB_ACCESS
                 )
 
-                file_path = destination / filename
-                file_path.write_bytes(result.body)
+                (destination / filename).write_bytes(
+                    result.body
+                )
 
                 downloaded_files.append(filename)
 
-            except FileNotFoundError:
-                continue
+            except Exception as error:
+
+                if is_blob_not_found_error(error):
+                    continue
+
+                raise
 
         if not downloaded_files:
             return False
@@ -108,8 +121,8 @@ def restore_session_files(session_id, destination_directory):
 
 def save_session_files(session_id, source_directory):
     """
-    Persist the FAISS index and metadata
-    to Vercel Blob or local storage.
+    Persist FAISS index and metadata
+    to private Vercel Blob or local storage.
     """
 
     source = Path(source_directory)
