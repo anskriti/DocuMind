@@ -7,7 +7,6 @@ pydantic
 streamlit
 requests
 
-sentence-transformers==6.3.0
 faiss-cpu
 rank-bm25
 numpy
@@ -19,3 +18,5 @@ openpyxl
 
 google-genai
 python-dotenv
+
+vercel-blob>=0.5.0

@@ -1,5 +1,6 @@
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
@@ -8,6 +9,11 @@ from pydantic import BaseModel
 from rag.vector_store import FAISSVectorStore
 
 from services.ingestion_service import ingest_documents
+from services.session_storage import (
+    restore_session_files,
+    save_session_files
+)
+
 from services.qa_service import answer_question
 from services.summarization_service import summarize_document
 from services.document_understanding_service import understand_document
@@ -16,82 +22,57 @@ from services.data_analytics_service import profile_spreadsheet
 from services.spreadsheet_qa_service import answer_spreadsheet_question
 
 
-# --------------------------------------------------
-# APPLICATION CONFIGURATION
-# --------------------------------------------------
-
 app = FastAPI(
     title="DocuMind API",
     description="Multi-format Document Intelligence Assistant",
-    version="3.4.0"
+    version="3.5.0"
 )
 
 
-# --------------------------------------------------
-# SESSION STORAGE CONFIGURATION
-# --------------------------------------------------
-
-SESSIONS_DIRECTORY = Path("data/sessions")
-
-
-def get_session_directory(session_id: str):
-    """
-    Validate session ID and return its storage directory.
-    """
-
+def validate_session_id(session_id: str):
     try:
-        validated_session_id = str(UUID(session_id))
-
+        return str(UUID(session_id))
     except (ValueError, TypeError, AttributeError):
-
         raise HTTPException(
             status_code=400,
             detail="Invalid session ID."
         )
 
-    return SESSIONS_DIRECTORY / validated_session_id
-
-
-# --------------------------------------------------
-# LOAD SESSION VECTOR STORE
-# --------------------------------------------------
 
 def load_session_vector_store(session_id: str):
     """
-    Load the FAISS vector store belonging to a session.
+    Restore the session from persistent storage,
+    then load its FAISS index into memory.
     """
 
-    session_directory = get_session_directory(session_id)
+    session_id = validate_session_id(session_id)
 
-    index_path = session_directory / "faiss_index.bin"
-    metadata_path = session_directory / "metadata.pkl"
+    with TemporaryDirectory() as temporary_directory:
 
-    if not index_path.exists() or not metadata_path.exists():
-
-        raise HTTPException(
-            status_code=404,
-            detail="No processed documents found for this session."
+        restored = restore_session_files(
+            session_id,
+            temporary_directory
         )
 
-    try:
+        if not restored:
+            raise HTTPException(
+                status_code=404,
+                detail="No processed documents found for this session."
+            )
 
-        vector_store = FAISSVectorStore.load(
-            session_directory
-        )
+        try:
+            vector_store = FAISSVectorStore.load(
+                temporary_directory
+            )
 
-    except (ValueError, FileNotFoundError, RuntimeError):
+        except (ValueError, FileNotFoundError, RuntimeError):
+            raise HTTPException(
+                status_code=500,
+                detail="Unable to load the document vector store."
+            )
 
-        raise HTTPException(
-            status_code=500,
-            detail="Unable to load the document vector store."
-        )
+        return vector_store
 
-    return vector_store
-
-
-# --------------------------------------------------
-# REQUEST MODELS
-# --------------------------------------------------
 
 class QuestionRequest(BaseModel):
     question: str
@@ -101,36 +82,22 @@ class ComparisonRequest(BaseModel):
     document_ids: list[str]
 
 
-# --------------------------------------------------
-# ROOT ENDPOINT
-# --------------------------------------------------
-
 @app.get("/")
 def root():
-
     return {
         "message": "Welcome to DocuMind API",
-        "version": "3.4.0",
+        "version": "3.5.0",
         "status": "running"
     }
 
 
-# --------------------------------------------------
-# HEALTH CHECK
-# --------------------------------------------------
-
 @app.get("/health")
 def health_check():
-
     return {
         "status": "healthy",
         "application": "DocuMind"
     }
 
-
-# --------------------------------------------------
-# DOCUMENT UPLOAD ENDPOINT
-# --------------------------------------------------
 
 @app.post("/sessions/{session_id}/documents")
 async def upload_documents(
@@ -138,24 +105,23 @@ async def upload_documents(
     files: list[UploadFile] = File(...)
 ):
     """
-    Upload and process multiple documents.
+    Process uploaded documents and persist the
+    updated FAISS index and metadata.
     """
 
-    if not files:
+    session_id = validate_session_id(session_id)
 
+    if not files:
         raise HTTPException(
             status_code=400,
             detail="Please upload at least one document."
         )
-
-    session_directory = get_session_directory(session_id)
 
     uploaded_documents = []
 
     for file in files:
 
         if not file.filename:
-
             raise HTTPException(
                 status_code=400,
                 detail="Uploaded file must have a filename."
@@ -164,7 +130,6 @@ async def upload_documents(
         file_bytes = await file.read()
 
         if not file_bytes:
-
             raise HTTPException(
                 status_code=400,
                 detail=f"{file.filename} is empty."
@@ -177,10 +142,24 @@ async def upload_documents(
 
     try:
 
-        result = ingest_documents(
-            uploaded_documents,
-            session_directory
-        )
+        with TemporaryDirectory() as temporary_directory:
+
+            # Restore existing session data before ingestion.
+            restore_session_files(
+                session_id,
+                temporary_directory
+            )
+
+            result = ingest_documents(
+                uploaded_documents,
+                temporary_directory
+            )
+
+            # Persist updated session data.
+            save_session_files(
+                session_id,
+                temporary_directory
+            )
 
         return {
             "message": "Documents uploaded and processed successfully.",
@@ -194,44 +173,31 @@ async def upload_documents(
             "total_files": result.get("total_files", 0),
             "total_records": result.get("total_records", 0),
             "total_chunks": result.get("total_chunks", 0),
-            "total_embeddings": result.get(
-                "total_embeddings", 0
-            ),
+            "total_embeddings": result.get("total_embeddings", 0),
             "total_stored_vectors": result.get(
                 "total_stored_vectors", 0
             )
         }
 
     except ValueError as error:
-
         raise HTTPException(
             status_code=400,
             detail=str(error)
         )
 
     except Exception as error:
-
         raise HTTPException(
             status_code=500,
             detail=f"Document processing failed: {str(error)}"
         )
 
 
-# --------------------------------------------------
-# GENERAL DOCUMENT QUESTION ANSWERING ENDPOINT
-# --------------------------------------------------
-
 @app.post("/sessions/{session_id}/questions")
 def ask_question(
     session_id: str,
     request: QuestionRequest
 ):
-    """
-    Answer a question using uploaded documents.
-    """
-
     if not request.question.strip():
-
         raise HTTPException(
             status_code=400,
             detail="Question cannot be empty."
@@ -240,7 +206,6 @@ def ask_question(
     vector_store = load_session_vector_store(session_id)
 
     try:
-
         result = answer_question(
             question=request.question,
             vector_store=vector_store
@@ -255,23 +220,11 @@ def ask_question(
         }
 
     except ValueError as error:
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(error)
-        )
+        raise HTTPException(status_code=400, detail=str(error))
 
     except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error))
 
-        raise HTTPException(
-            status_code=500,
-            detail=str(error)
-        )
-
-
-# --------------------------------------------------
-# SPREADSHEET QUESTION ANSWERING ENDPOINT
-# --------------------------------------------------
 
 @app.post(
     "/sessions/{session_id}/documents/{document_id}/questions"
@@ -281,14 +234,7 @@ def ask_spreadsheet_question(
     document_id: str,
     request: QuestionRequest
 ):
-    """
-    Answer questions about a specific Excel or CSV document.
-
-    Numerical calculations are performed directly using Pandas.
-    """
-
     if not request.question.strip():
-
         raise HTTPException(
             status_code=400,
             detail="Question cannot be empty."
@@ -297,7 +243,6 @@ def ask_spreadsheet_question(
     vector_store = load_session_vector_store(session_id)
 
     try:
-
         result = answer_spreadsheet_question(
             question=request.question,
             vector_store=vector_store,
@@ -317,23 +262,11 @@ def ask_spreadsheet_question(
         }
 
     except ValueError as error:
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(error)
-        )
+        raise HTTPException(status_code=400, detail=str(error))
 
     except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error))
 
-        raise HTTPException(
-            status_code=500,
-            detail=str(error)
-        )
-
-
-# --------------------------------------------------
-# DOCUMENT SUMMARIZATION ENDPOINT
-# --------------------------------------------------
 
 @app.post(
     "/sessions/{session_id}/documents/{document_id}/summary"
@@ -342,14 +275,9 @@ def summarize_uploaded_document(
     session_id: str,
     document_id: str
 ):
-    """
-    Generate a summary of an uploaded document.
-    """
-
     vector_store = load_session_vector_store(session_id)
 
     try:
-
         result = summarize_document(
             document_id=document_id,
             vector_store=vector_store
@@ -365,23 +293,11 @@ def summarize_uploaded_document(
         }
 
     except ValueError as error:
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(error)
-        )
+        raise HTTPException(status_code=400, detail=str(error))
 
     except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error))
 
-        raise HTTPException(
-            status_code=500,
-            detail=str(error)
-        )
-
-
-# --------------------------------------------------
-# DOCUMENT UNDERSTANDING ENDPOINT
-# --------------------------------------------------
 
 @app.post(
     "/sessions/{session_id}/documents/{document_id}/understanding"
@@ -390,14 +306,9 @@ def understand_uploaded_document(
     session_id: str,
     document_id: str
 ):
-    """
-    Generate a structured understanding report.
-    """
-
     vector_store = load_session_vector_store(session_id)
 
     try:
-
         result = understand_document(
             document_id=document_id,
             vector_store=vector_store
@@ -413,42 +324,24 @@ def understand_uploaded_document(
         }
 
     except ValueError as error:
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(error)
-        )
+        raise HTTPException(status_code=400, detail=str(error))
 
     except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error))
 
-        raise HTTPException(
-            status_code=500,
-            detail=str(error)
-        )
-
-
-# --------------------------------------------------
-# MULTI-DOCUMENT COMPARISON ENDPOINT
-# --------------------------------------------------
 
 @app.post("/sessions/{session_id}/compare")
 def compare_uploaded_documents(
     session_id: str,
     request: ComparisonRequest
 ):
-    """
-    Compare multiple uploaded documents.
-    """
-
     if len(request.document_ids) < 2:
-
         raise HTTPException(
             status_code=400,
             detail="At least two documents are required."
         )
 
     if len(request.document_ids) > 5:
-
         raise HTTPException(
             status_code=400,
             detail="A maximum of five documents can be compared."
@@ -457,7 +350,6 @@ def compare_uploaded_documents(
     vector_store = load_session_vector_store(session_id)
 
     try:
-
         result = compare_documents(
             document_ids=request.document_ids,
             vector_store=vector_store
@@ -472,23 +364,11 @@ def compare_uploaded_documents(
         }
 
     except ValueError as error:
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(error)
-        )
+        raise HTTPException(status_code=400, detail=str(error))
 
     except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error))
 
-        raise HTTPException(
-            status_code=500,
-            detail=str(error)
-        )
-
-
-# --------------------------------------------------
-# SPREADSHEET ANALYTICS ENDPOINT
-# --------------------------------------------------
 
 @app.post(
     "/sessions/{session_id}/documents/{document_id}/analytics"
@@ -497,15 +377,9 @@ def analyze_spreadsheet(
     session_id: str,
     document_id: str
 ):
-    """
-    Generate automatic analytics for an uploaded
-    Excel or CSV document.
-    """
-
     vector_store = load_session_vector_store(session_id)
 
     try:
-
         result = profile_spreadsheet(
             document_id=document_id,
             vector_store=vector_store
@@ -522,15 +396,7 @@ def analyze_spreadsheet(
         }
 
     except ValueError as error:
-
-        raise HTTPException(
-            status_code=400,
-            detail=str(error)
-        )
+        raise HTTPException(status_code=400, detail=str(error))
 
     except RuntimeError as error:
-
-        raise HTTPException(
-            status_code=500,
-            detail=str(error)
-        )
+        raise HTTPException(status_code=500, detail=str(error))

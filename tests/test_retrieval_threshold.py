@@ -1,6 +1,11 @@
 
 from rag.vector_store import FAISSVectorStore
-from rag.embeddings import generate_embeddings
+
+from rag.embeddings import (
+    generate_embeddings,
+    EMBEDDING_DIMENSION
+)
+
 from rag.retrieval import retrieve_documents
 
 
@@ -22,7 +27,7 @@ def test_retrieval_threshold():
     ])
 
     vector_store = FAISSVectorStore(
-        embedding_dimension=384
+        embedding_dimension=EMBEDDING_DIMENSION
     )
 
     vector_store.add_embeddings(
@@ -30,7 +35,10 @@ def test_retrieval_threshold():
         documents
     )
 
+    assert vector_store.index.d == EMBEDDING_DIMENSION
+
     print("Sample document stored.")
+    print("Embedding dimensions:", vector_store.index.d)
     print("TEST 1 PASSED")
 
     print("\nTEST 2: Ask a relevant question")

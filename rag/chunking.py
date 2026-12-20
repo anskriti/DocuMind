@@ -1,5 +1,14 @@
 
-from rag.embeddings import load_embedding_model
+# =========================================================
+# DOCUMIND - PROVIDER-INDEPENDENT DOCUMENT CHUNKING
+# =========================================================
+
+DEFAULT_CHUNK_SIZE = 400
+DEFAULT_CHUNK_OVERLAP = 50
+
+# Conservative character limit for embedding input.
+# This is a safety heuristic, NOT an exact token count.
+DEFAULT_MAX_CHARS = 6000
 
 
 # =========================================================
@@ -8,11 +17,11 @@ from rag.embeddings import load_embedding_model
 
 def split_text_into_chunks(
     text,
-    chunk_size=400,
-    chunk_overlap=50
+    chunk_size=DEFAULT_CHUNK_SIZE,
+    chunk_overlap=DEFAULT_CHUNK_OVERLAP
 ):
     """
-    Split text into chunks based on word count.
+    Split text into overlapping word-based chunks.
     """
 
     if not isinstance(text, str):
@@ -31,7 +40,6 @@ def split_text_into_chunks(
         )
 
     words = text.split()
-
     chunks = []
     start = 0
 
@@ -39,8 +47,7 @@ def split_text_into_chunks(
 
         end = min(start + chunk_size, len(words))
 
-        chunk = " ".join(words[start:end])
-        chunks.append(chunk)
+        chunks.append(" ".join(words[start:end]))
 
         if end == len(words):
             break
@@ -51,20 +58,25 @@ def split_text_into_chunks(
 
 
 # =========================================================
-# 2. TOKEN-BASED TEXT CHUNKING
+# 2. PROVIDER-INDEPENDENT SAFE CHUNKING
 # =========================================================
 
 def split_text_into_token_chunks(
     text,
-    model,
-    chunk_overlap=50
+    chunk_size=DEFAULT_CHUNK_SIZE,
+    chunk_overlap=DEFAULT_CHUNK_OVERLAP,
+    max_chars=DEFAULT_MAX_CHARS
 ):
     """
-    Split text according to the embedding model's
-    maximum token limit.
+    Split text into conservative chunks without requiring
+    a local embedding model or tokenizer.
 
-    Uses tokenizer offsets to preserve original text,
-    including capitalization and punctuation.
+    Uses:
+    - Word count limit
+    - Character count safety limit
+
+    The function name is retained for compatibility.
+    Character and word limits are not exact token counts.
     """
 
     if not isinstance(text, str):
@@ -73,83 +85,72 @@ def split_text_into_token_chunks(
     if not text.strip():
         return []
 
-    if chunk_overlap < 0:
-        raise ValueError("Chunk overlap cannot be negative.")
+    if chunk_size <= 0:
+        raise ValueError("Chunk size must be positive.")
 
-    tokenizer = model.tokenizer
-    max_length = model.max_seq_length
-
-    special_tokens = tokenizer.num_special_tokens_to_add(
-        pair=False
-    )
-
-    max_content_tokens = max_length - special_tokens
-
-    if max_content_tokens <= 0:
+    if chunk_overlap < 0 or chunk_overlap >= chunk_size:
         raise ValueError(
-            "Model token limit is too small."
+            "Chunk overlap must be non-negative "
+            "and smaller than chunk size."
         )
 
-    if chunk_overlap >= max_content_tokens:
-        raise ValueError(
-            "Chunk overlap must be smaller than "
-            "the available token limit."
-        )
+    if max_chars <= 0:
+        raise ValueError("Maximum characters must be positive.")
 
-    encoded = tokenizer(
-        text,
-        add_special_tokens=False,
-        truncation=False,
-        return_offsets_mapping=True,
-        verbose=False
-    )
+    words = text.split()
 
-    token_ids = encoded["input_ids"]
-    offsets = encoded["offset_mapping"]
-
-    if not token_ids:
+    if not words:
         return []
-
-    # Return the original string unchanged when it fits.
-    if len(token_ids) <= max_content_tokens:
-        return [text]
 
     chunks = []
     start = 0
 
-    while start < len(token_ids):
+    while start < len(words):
 
-        end = min(
-            start + max_content_tokens,
-            len(token_ids)
-        )
+        end = start
+        current_length = 0
 
-        char_start = offsets[start][0]
-        char_end = offsets[end - 1][1]
+        while end < len(words) and end - start < chunk_size:
 
-        chunk_text = text[char_start:char_end]
+            word_length = len(words[end])
+
+            additional_length = (
+                word_length if end == start
+                else word_length + 1
+            )
+
+            if current_length + additional_length > max_chars:
+                break
+
+            current_length += additional_length
+            end += 1
+
+        # Handle an exceptionally long individual word.
+        if end == start:
+            word = words[start]
+
+            chunks.append(word[:max_chars])
+
+            if len(word) > max_chars:
+                remaining = word[max_chars:]
+
+                # Preserve the remaining text as additional chunks.
+                while remaining:
+                    chunks.append(remaining[:max_chars])
+                    remaining = remaining[max_chars:]
+
+            start += 1
+            continue
+
+        chunk_text = " ".join(words[start:end])
 
         if chunk_text.strip():
-
-            chunk_tokens = tokenizer(
-                chunk_text,
-                add_special_tokens=True,
-                truncation=False,
-                verbose=False
-            )["input_ids"]
-
-            if len(chunk_tokens) > max_length:
-                raise ValueError(
-                    "Generated chunk exceeds the model "
-                    "token limit."
-                )
-
             chunks.append(chunk_text)
 
-        if end == len(token_ids):
+        if end == len(words):
             break
 
-        start = end - chunk_overlap
+        start = max(start + 1, end - chunk_overlap)
 
     return chunks
 
@@ -213,19 +214,19 @@ def _create_chunk(
 
 def _split_record(
     record,
-    model,
     chunk_number,
-    chunk_overlap=50
+    chunk_size=DEFAULT_CHUNK_SIZE,
+    chunk_overlap=DEFAULT_CHUNK_OVERLAP
 ):
     """
-    Split one normalized record into token-limited chunks.
+    Split one normalized record into safe chunks.
     """
 
     text = record.get("text", "")
 
     text_chunks = split_text_into_token_chunks(
         text,
-        model,
+        chunk_size=chunk_size,
         chunk_overlap=chunk_overlap
     )
 
@@ -252,9 +253,9 @@ def _split_record(
 
 def _create_paragraph_group(
     records,
-    model,
     chunk_number,
-    chunk_overlap=50
+    chunk_size=DEFAULT_CHUNK_SIZE,
+    chunk_overlap=DEFAULT_CHUNK_OVERLAP
 ):
     """
     Combine short DOCX paragraphs into larger chunks.
@@ -293,7 +294,7 @@ def _create_paragraph_group(
 
     text_chunks = split_text_into_token_chunks(
         combined_text,
-        model,
+        chunk_size=chunk_size,
         chunk_overlap=chunk_overlap
     )
 
@@ -323,11 +324,11 @@ def _create_paragraph_group(
 
 def chunk_documents(
     normalized_records,
-    chunk_size=400,
-    chunk_overlap=50
+    chunk_size=DEFAULT_CHUNK_SIZE,
+    chunk_overlap=DEFAULT_CHUNK_OVERLAP
 ):
     """
-    Convert normalized records into token-limited chunks.
+    Convert normalized records into safe chunks.
 
     Supported formats:
     - PDF
@@ -337,6 +338,7 @@ def chunk_documents(
     - TXT
 
     Preserves source metadata and structured spreadsheet data.
+    Does not load any local embedding model.
     """
 
     if not isinstance(normalized_records, list):
@@ -358,25 +360,15 @@ def chunk_documents(
             "and smaller than chunk size."
         )
 
-    # Load the embedding model once.
-    model = load_embedding_model()
-
     all_chunks = []
 
-    # Maintain independent numbering for each document.
     document_counters = {}
 
-    # Buffer short DOCX paragraphs.
     paragraph_buffer = []
 
     def get_next_chunk_number(document_id):
 
-        current_number = document_counters.get(
-            document_id,
-            1
-        )
-
-        return current_number
+        return document_counters.get(document_id, 1)
 
     def update_chunk_counter(document_id, next_number):
 
@@ -394,14 +386,12 @@ def chunk_documents(
 
         document_id = paragraph_buffer[0]["document_id"]
 
-        chunk_number = get_next_chunk_number(
-            document_id
-        )
+        chunk_number = get_next_chunk_number(document_id)
 
         chunks, next_number = _create_paragraph_group(
             paragraph_buffer,
-            model,
             chunk_number,
+            chunk_size=chunk_size,
             chunk_overlap=chunk_overlap
         )
 
@@ -414,7 +404,6 @@ def chunk_documents(
 
         paragraph_buffer = []
 
-    # Process every normalized record.
     for record in normalized_records:
 
         document_id = record.get("document_id")
@@ -450,7 +439,6 @@ def chunk_documents(
 
         if content_type == "paragraph":
 
-            # Never combine paragraphs from different files.
             if (
                 paragraph_buffer
                 and paragraph_buffer[0]["document_id"] != document_id
@@ -464,7 +452,6 @@ def chunk_documents(
 
             new_word_count = len(text.split())
 
-            # Handle an oversized paragraph independently.
             if new_word_count > chunk_size:
 
                 flush_paragraph_buffer()
@@ -475,8 +462,8 @@ def chunk_documents(
 
                 chunks, next_number = _split_record(
                     record,
-                    model,
                     chunk_number,
+                    chunk_size=chunk_size,
                     chunk_overlap=chunk_overlap
                 )
 
@@ -489,7 +476,6 @@ def chunk_documents(
 
                 continue
 
-            # Flush the group when it reaches the word limit.
             if (
                 paragraph_buffer
                 and current_word_count + new_word_count > chunk_size
@@ -506,14 +492,12 @@ def chunk_documents(
 
         flush_paragraph_buffer()
 
-        chunk_number = get_next_chunk_number(
-            document_id
-        )
+        chunk_number = get_next_chunk_number(document_id)
 
         chunks, next_number = _split_record(
             record,
-            model,
             chunk_number,
+            chunk_size=chunk_size,
             chunk_overlap=chunk_overlap
         )
 
@@ -524,7 +508,6 @@ def chunk_documents(
             next_number
         )
 
-    # Process remaining DOCX paragraphs.
     flush_paragraph_buffer()
 
     return all_chunks

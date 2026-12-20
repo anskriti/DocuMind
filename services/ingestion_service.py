@@ -7,7 +7,10 @@ from document_processing.dispatcher import process_document
 from document_processing.normalizer import normalize_document
 
 from rag.chunking import chunk_documents
-from rag.embeddings import generate_embeddings
+from rag.embeddings import (
+    generate_embeddings,
+    EMBEDDING_DIMENSION
+)
 from rag.vector_store import FAISSVectorStore
 
 
@@ -17,7 +20,7 @@ def ingest_documents(
 ):
     """
     Process uploaded documents and store their
-    embeddings in a persistent FAISS vector store.
+    Gemini embeddings in a FAISS vector store.
     """
 
     if not isinstance(uploaded_documents, list):
@@ -31,7 +34,6 @@ def ingest_documents(
         )
 
     all_normalized_records = []
-
     processed_documents = []
 
     # STEP 1: Parse and normalize documents
@@ -50,7 +52,6 @@ def ingest_documents(
                 f"Invalid file content: {filename}"
             )
 
-        # Create a unique ID for this upload.
         safe_filename = re.sub(
             r"[^a-z0-9]+",
             "_",
@@ -99,7 +100,7 @@ def ingest_documents(
             "No document chunks were generated."
         )
 
-    # STEP 3: Generate embeddings
+    # STEP 3: Generate Gemini embeddings
     chunk_texts = [
         chunk["text"]
         for chunk in chunks
@@ -109,7 +110,7 @@ def ingest_documents(
         chunk_texts
     )
 
-    # STEP 4: Load existing vector store or create one
+    # STEP 4: Load existing vector store or create a new one
     index_path = os.path.join(
         storage_directory,
         "faiss_index.bin"
@@ -138,7 +139,7 @@ def ingest_documents(
     else:
 
         vector_store = FAISSVectorStore(
-            embedding_dimension=384
+            embedding_dimension=EMBEDDING_DIMENSION
         )
 
     # STEP 5: Add embeddings and metadata
@@ -163,6 +164,7 @@ def ingest_documents(
         "total_records": len(all_normalized_records),
         "total_chunks": len(chunks),
         "total_embeddings": len(embeddings),
+        "embedding_dimension": EMBEDDING_DIMENSION,
         "total_stored_vectors": vector_store.index.ntotal,
         "storage_directory": storage_directory
     }

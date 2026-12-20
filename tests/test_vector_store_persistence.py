@@ -4,7 +4,8 @@ import shutil
 
 from rag.embeddings import (
     generate_embeddings,
-    generate_embedding
+    generate_embedding,
+    EMBEDDING_DIMENSION
 )
 
 from rag.vector_store import FAISSVectorStore
@@ -39,11 +40,18 @@ embeddings = generate_embeddings(texts)
 
 print("Embeddings shape:", embeddings.shape)
 
+assert embeddings.shape == (
+    len(documents),
+    EMBEDDING_DIMENSION
+)
+
+print("TEST 1 PASSED")
+
 
 print("\nTEST 2: Create and populate vector store")
 
 vector_store = FAISSVectorStore(
-    embedding_dimension=384
+    embedding_dimension=EMBEDDING_DIMENSION
 )
 
 vector_store.add_embeddings(
@@ -52,8 +60,10 @@ vector_store.add_embeddings(
 )
 
 print("Stored vectors:", vector_store.index.ntotal)
+print("Vector dimensions:", vector_store.index.d)
 
 assert vector_store.index.ntotal == 3
+assert vector_store.index.d == EMBEDDING_DIMENSION
 
 print("TEST 2 PASSED")
 
@@ -89,9 +99,11 @@ loaded_store = FAISSVectorStore.load(
 
 print("Loaded vectors:", loaded_store.index.ntotal)
 print("Loaded metadata:", len(loaded_store.metadata))
+print("Loaded dimensions:", loaded_store.index.d)
 
 assert loaded_store.index.ntotal == 3
 assert len(loaded_store.metadata) == 3
+assert loaded_store.index.d == EMBEDDING_DIMENSION
 
 print("TEST 4 PASSED")
 
@@ -118,6 +130,6 @@ assert len(results) == 2
 
 assert results[0]["metadata"]["filename"] == "python.pdf"
 
-print("\nTEST 5 PASSED")
+print("TEST 5 PASSED")
 
 print("\nALL PERSISTENCE TESTS PASSED!")

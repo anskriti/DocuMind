@@ -5,21 +5,20 @@ import pickle
 import faiss
 import numpy as np
 
+from rag.embeddings import EMBEDDING_DIMENSION
+
 
 class FAISSVectorStore:
 
-    def __init__(self, embedding_dimension=384):
+    def __init__(self, embedding_dimension=EMBEDDING_DIMENSION):
 
         self.embedding_dimension = embedding_dimension
 
-        # Create an exact inner-product index
         self.index = faiss.IndexFlatIP(
             self.embedding_dimension
         )
 
-        # Store metadata corresponding to each vector
         self.metadata = []
-
 
     def add_embeddings(self, embeddings, metadata):
 
@@ -29,14 +28,10 @@ class FAISSVectorStore:
         )
 
         if embeddings.ndim != 2:
-            raise ValueError(
-                "Embeddings must be a 2D array."
-            )
+            raise ValueError("Embeddings must be a 2D array.")
 
         if embeddings.shape[1] != self.embedding_dimension:
-            raise ValueError(
-                "Embedding dimension mismatch."
-            )
+            raise ValueError("Embedding dimension mismatch.")
 
         if len(embeddings) != len(metadata):
             raise ValueError(
@@ -58,12 +53,18 @@ class FAISSVectorStore:
                 "Embedding vectors cannot have zero magnitude."
             )
 
-        # Add vectors to FAISS
+        # Normalize vectors for cosine similarity.
+        norms = np.linalg.norm(
+            embeddings,
+            axis=1,
+            keepdims=True
+        )
+
+        embeddings = embeddings / norms
+
         self.index.add(embeddings)
 
-        # Keep metadata in the same order
         self.metadata.extend(metadata)
-
 
     def search(self, query_embedding, top_k=3):
 
@@ -92,7 +93,11 @@ class FAISSVectorStore:
                 "Query embedding cannot have zero magnitude."
             )
 
-        if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k <= 0:
+        if (
+            not isinstance(top_k, int)
+            or isinstance(top_k, bool)
+            or top_k <= 0
+        ):
             raise ValueError(
                 "top_k must be a positive integer."
             )
@@ -100,13 +105,16 @@ class FAISSVectorStore:
         if self.index.ntotal == 0:
             return []
 
-        # FAISS expects a 2D query array
+        # Normalize query for cosine similarity.
+        query_embedding = query_embedding / np.linalg.norm(
+            query_embedding
+        )
+
         query_embedding = np.expand_dims(
             query_embedding,
             axis=0
         )
 
-        # Search the index
         scores, indices = self.index.search(
             query_embedding,
             min(top_k, self.index.ntotal)
@@ -126,12 +134,7 @@ class FAISSVectorStore:
 
         return results
 
-
     def save(self, directory):
-
-        """
-        Save FAISS index and metadata to disk.
-        """
 
         os.makedirs(
             directory,
@@ -148,27 +151,19 @@ class FAISSVectorStore:
             "metadata.pkl"
         )
 
-        # Save FAISS index
         faiss.write_index(
             self.index,
             index_path
         )
 
-        # Save metadata
         with open(metadata_path, "wb") as file:
-
             pickle.dump(
                 self.metadata,
                 file
             )
 
-
     @classmethod
     def load(cls, directory):
-
-        """
-        Load FAISS index and metadata from disk.
-        """
 
         index_path = os.path.join(
             directory,
@@ -190,23 +185,26 @@ class FAISSVectorStore:
                 "Metadata file not found."
             )
 
-        # Load FAISS index
         index = faiss.read_index(
             index_path
         )
 
-        # Load metadata
         with open(metadata_path, "rb") as file:
-
             metadata = pickle.load(file)
 
-        # Verify consistency
         if index.ntotal != len(metadata):
             raise ValueError(
                 "FAISS index and metadata are inconsistent."
             )
 
-        # Reconstruct vector store
+        if index.d != EMBEDDING_DIMENSION:
+            raise ValueError(
+                f"Stored index has {index.d} dimensions, "
+                f"but the current embedding model uses "
+                f"{EMBEDDING_DIMENSION}. "
+                "Re-upload the documents to create a new index."
+            )
+
         vector_store = cls(
             embedding_dimension=index.d
         )

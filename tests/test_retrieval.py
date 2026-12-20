@@ -1,5 +1,8 @@
 
-from rag.embeddings import generate_embeddings
+from rag.embeddings import (
+    generate_embeddings,
+    EMBEDDING_DIMENSION,
+)
 
 from rag.vector_store import FAISSVectorStore
 
@@ -41,15 +44,19 @@ texts = [
 ]
 
 print("Total documents:", len(documents))
-
 print("TEST 1 PASSED")
 
 
-print("\nTEST 2: Generate embeddings")
+print("\nTEST 2: Generate Gemini embeddings")
 
 embeddings = generate_embeddings(texts)
 
 print("Embedding shape:", embeddings.shape)
+
+assert embeddings.shape == (
+    len(documents),
+    EMBEDDING_DIMENSION
+)
 
 print("TEST 2 PASSED")
 
@@ -57,7 +64,7 @@ print("TEST 2 PASSED")
 print("\nTEST 3: Create and populate FAISS")
 
 vector_store = FAISSVectorStore(
-    embedding_dimension=384
+    embedding_dimension=EMBEDDING_DIMENSION
 )
 
 vector_store.add_embeddings(
@@ -66,8 +73,10 @@ vector_store.add_embeddings(
 )
 
 print("Stored vectors:", vector_store.index.ntotal)
+print("FAISS dimensions:", vector_store.index.d)
 
 assert vector_store.index.ntotal == 3
+assert vector_store.index.d == EMBEDDING_DIMENSION
 
 print("TEST 3 PASSED")
 

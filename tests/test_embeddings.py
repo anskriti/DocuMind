@@ -3,7 +3,8 @@ import numpy as np
 
 from rag.embeddings import (
     generate_embedding,
-    generate_embeddings
+    generate_embeddings,
+    EMBEDDING_DIMENSION,
 )
 
 
@@ -16,7 +17,9 @@ embedding = generate_embedding(text)
 print("Embedding shape:", embedding.shape)
 print("First 10 values:", embedding[:10])
 
-assert embedding.shape == (384,)
+assert embedding.shape == (EMBEDDING_DIMENSION,)
+assert np.isfinite(embedding).all()
+
 print("TEST 1 PASSED")
 
 
@@ -32,7 +35,9 @@ embeddings = generate_embeddings(texts)
 
 print("Embeddings shape:", embeddings.shape)
 
-assert embeddings.shape == (3, 384)
+assert embeddings.shape == (3, EMBEDDING_DIMENSION)
+assert np.isfinite(embeddings).all()
+
 print("TEST 2 PASSED")
 
 
@@ -45,7 +50,19 @@ print("Python vs Java:", similarity_1)
 print("Python vs Weather:", similarity_2)
 
 assert similarity_1 > similarity_2
+
 print("TEST 3 PASSED")
 
 
-print("\nAll embedding tests completed successfully!")
+print("\nTEST 4: Embedding normalization")
+
+norms = np.linalg.norm(embeddings, axis=1)
+
+print("Embedding norms:", norms)
+
+assert np.allclose(norms, 1.0, atol=1e-5)
+
+print("TEST 4 PASSED")
+
+
+print("\nALL GEMINI EMBEDDING TESTS PASSED!")
