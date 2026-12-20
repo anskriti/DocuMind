@@ -11,17 +11,56 @@ LOCAL_SESSIONS_DIRECTORY = Path("data/sessions")
 BLOB_ACCESS = "private"
 
 
+def _has_env(name):
+    return bool(os.getenv(name, "").strip())
+
+
+def _is_vercel_runtime():
+    return _has_env("VERCEL")
+
+
 def blob_storage_enabled():
     """
-    Use Vercel Blob when credentials are available.
-    Otherwise, use local storage for development.
+    Static-token authentication or Vercel OIDC authentication.
     """
 
-    return bool(
-        os.getenv("BLOB_STORE_ID")
-        or os.getenv("BLOB_READ_WRITE_TOKEN")
-        or os.getenv("VERCEL_BLOB_READ_WRITE_TOKEN")
+    has_static_token = (
+        _has_env("BLOB_READ_WRITE_TOKEN")
+        or _has_env("VERCEL_BLOB_READ_WRITE_TOKEN")
     )
+
+    has_oidc_configuration = (
+        _has_env("BLOB_STORE_ID")
+        and _has_env("VERCEL_OIDC_TOKEN")
+    )
+
+    return has_static_token or has_oidc_configuration
+
+
+def _storage_configuration_error():
+    """
+    Return a diagnostic message without exposing secret values.
+    """
+
+    return (
+        "Vercel Blob storage is not correctly configured for this "
+        "function. Environment variable availability: "
+        f"BLOB_STORE_ID={_has_env('BLOB_STORE_ID')}, "
+        f"VERCEL_OIDC_TOKEN={_has_env('VERCEL_OIDC_TOKEN')}, "
+        f"BLOB_READ_WRITE_TOKEN={_has_env('BLOB_READ_WRITE_TOKEN')}, "
+        f"VERCEL_BLOB_READ_WRITE_TOKEN="
+        f"{_has_env('VERCEL_BLOB_READ_WRITE_TOKEN')}. "
+        "Check the Production environment variables and redeploy."
+    )
+
+
+def _require_storage_configuration():
+    """
+    Never use local filesystem persistence in Vercel.
+    """
+
+    if _is_vercel_runtime() and not blob_storage_enabled():
+        raise RuntimeError(_storage_configuration_error())
 
 
 def get_blob_path(session_id, filename):
@@ -29,10 +68,6 @@ def get_blob_path(session_id, filename):
 
 
 def is_blob_not_found_error(error):
-    """
-    Identify a missing Blob without hiding other SDK errors.
-    """
-
     return error.__class__.__name__ == "BlobNotFoundError"
 
 
@@ -44,6 +79,8 @@ def restore_session_files(session_id, destination_directory):
     Returns True if restored.
     Returns False if the session does not exist.
     """
+
+    _require_storage_configuration()
 
     destination = Path(destination_directory)
     destination.mkdir(parents=True, exist_ok=True)
@@ -90,7 +127,7 @@ def restore_session_files(session_id, destination_directory):
 
         return True
 
-    # Local development fallback.
+    # Local development fallback only.
     source = LOCAL_SESSIONS_DIRECTORY / session_id
 
     if not source.exists():
@@ -125,6 +162,8 @@ def save_session_files(session_id, source_directory):
     to private Vercel Blob or local storage.
     """
 
+    _require_storage_configuration()
+
     source = Path(source_directory)
 
     filenames = [
@@ -154,7 +193,7 @@ def save_session_files(session_id, source_directory):
 
         return
 
-    # Local development fallback.
+    # Local development fallback only.
     destination = LOCAL_SESSIONS_DIRECTORY / session_id
     destination.mkdir(parents=True, exist_ok=True)
 
