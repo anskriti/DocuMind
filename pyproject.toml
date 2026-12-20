@@ -3,6 +3,22 @@
 name = "documind"
 version = "1.0.0"
 requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "python-multipart",
+    "pydantic",
+    "faiss-cpu",
+    "rank-bm25",
+    "numpy",
+    "pandas",
+    "PyMuPDF",
+    "python-docx",
+    "openpyxl",
+    "google-genai",
+    "python-dotenv",
+    "vercel-blob>=0.5.0"
+]
 
 [tool.vercel]
 entrypoint = "backend.main:app"
