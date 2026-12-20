@@ -21,7 +21,8 @@ def _is_vercel_runtime():
 
 def blob_storage_enabled():
     """
-    Static-token authentication or Vercel OIDC authentication.
+    Use Vercel OIDC when running on Vercel with a connected
+    Blob store. Use a static token when explicitly configured.
     """
 
     has_static_token = (
@@ -29,34 +30,28 @@ def blob_storage_enabled():
         or _has_env("VERCEL_BLOB_READ_WRITE_TOKEN")
     )
 
-    has_oidc_configuration = (
+    has_oidc_store = (
         _has_env("BLOB_STORE_ID")
-        and _has_env("VERCEL_OIDC_TOKEN")
+        and (
+            _is_vercel_runtime()
+            or _has_env("VERCEL_OIDC_TOKEN")
+        )
     )
 
-    return has_static_token or has_oidc_configuration
+    return has_static_token or has_oidc_store
 
 
 def _storage_configuration_error():
-    """
-    Return a diagnostic message without exposing secret values.
-    """
-
     return (
-        "Vercel Blob storage is not correctly configured for this "
-        "function. Environment variable availability: "
-        f"BLOB_STORE_ID={_has_env('BLOB_STORE_ID')}, "
-        f"VERCEL_OIDC_TOKEN={_has_env('VERCEL_OIDC_TOKEN')}, "
-        f"BLOB_READ_WRITE_TOKEN={_has_env('BLOB_READ_WRITE_TOKEN')}, "
-        f"VERCEL_BLOB_READ_WRITE_TOKEN="
-        f"{_has_env('VERCEL_BLOB_READ_WRITE_TOKEN')}. "
-        "Check the Production environment variables and redeploy."
+        "Vercel Blob storage is not configured. "
+        "BLOB_STORE_ID and Vercel OIDC or a read-write token "
+        "are required. Check the project's Blob connection."
     )
 
 
 def _require_storage_configuration():
     """
-    Never use local filesystem persistence in Vercel.
+    Never fall back to local filesystem persistence on Vercel.
     """
 
     if _is_vercel_runtime() and not blob_storage_enabled():
@@ -75,9 +70,6 @@ def restore_session_files(session_id, destination_directory):
     """
     Restore a session's FAISS index and metadata
     from private Blob or local storage.
-
-    Returns True if restored.
-    Returns False if the session does not exist.
     """
 
     _require_storage_configuration()
